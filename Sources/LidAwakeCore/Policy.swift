@@ -42,7 +42,9 @@ public enum Policy {
         }
 
         // 1. Reboot detection.
-        if let boot = s.bootTime, boot != env.bootTime {
+        // Tolerate sub-second precision loss from state serialization.
+        if let boot = s.bootTime, abs(boot.timeIntervalSince(env.bootTime)) > 1.0 {
+            if !s.leases.isEmpty { s.lastRelease = ReleaseRecord(reason: .reboot, at: now) }
             clearAll(.reboot)
             s.awakeSince = nil
             s.forcedRelease = false
@@ -132,9 +134,9 @@ public enum Policy {
             }
         }
 
-        if s.leases.isEmpty, let reason = removalReason {
+        if s.leases.isEmpty {
             s.awakeSince = nil
-            s.lastRelease = ReleaseRecord(reason: reason, at: now)
+            if let reason = removalReason { s.lastRelease = ReleaseRecord(reason: reason, at: now) }
         }
         return s
     }

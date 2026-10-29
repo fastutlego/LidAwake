@@ -179,5 +179,22 @@ import Foundation
         #expect(r.leases.isEmpty)
         #expect(r.lastRelease?.reason == .reboot)
         #expect(r.bootTime == newBoot.bootTime)
+        #expect(r.awakeSince == nil)
+        #expect(!r.forcedRelease)
+    }
+
+    @Test func rebootThenAcquireRecordsReboot() {
+        let s = acq(start)
+        let newBoot = Environment(batteryPercent: 80, onAC: false, thermal: .nominal, bootTime: t0 + 30)
+        let r = run(s, .acquire(session: "b", agent: "claude"), at: 60, env: newBoot)
+        #expect(r.lastRelease?.reason == .reboot)
+        #expect(r.leases["b"] != nil)
+        #expect(r.leases["a"] == nil)
+    }
+
+    @Test func bootTimeWithinOneSecondIsNotReboot() {
+        let s = acq(start)
+        let e = Environment(batteryPercent: 80, onAC: false, thermal: .nominal, bootTime: env.bootTime + 0.6)
+        #expect(run(s, .enforce, at: 10, env: e).leases["a"] != nil)
     }
 }

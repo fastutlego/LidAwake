@@ -53,8 +53,18 @@ switch args.first {
 case "status":
     printStatus(json: args.contains("--json"))
 case "install", "uninstall":
-    print("not yet")
-    exit(1)
+    let raw = CommandLine.arguments[0]
+    let cli = raw.hasPrefix("/")
+        ? URL(fileURLWithPath: raw).standardizedFileURL.path
+        : URL(fileURLWithPath: raw, relativeTo: URL(fileURLWithPath: FileManager.default.currentDirectoryPath))
+            .standardizedFileURL.path
+    let installer = Installer(cliPath: cli)
+    do {
+        if args[0] == "install" { try installer.install() } else { try installer.uninstall() }
+    } catch {
+        FileHandle.standardError.write(Data("error: \(error)\n".utf8))
+        exit(1)
+    }
 case "hook":
     let data = readStdin()
     if let cmd = HookMapper.command(from: data, agent: value("--agent") ?? "claude") {

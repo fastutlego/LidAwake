@@ -150,12 +150,35 @@ public struct Installer {
 
     // MARK: process helpers
 
-    /// Runs with inherited stdio so sudo can prompt on the terminal. Returns exit status.
+    /// A tiny askpass helper so sudo asks for the password in a macOS dialog.
+    /// Terminal panes embedded in other apps often can't hand a hidden password to sudo.
+    private static let askpassPath: String? = {
+        let script = """
+        #!/bin/sh
+        exec /usr/bin/osascript -e 'text returned of (display dialog "LidAwake 설치·제거에 관리자 암호가 필요해요." default answer "" with hidden answer with title "LidAwake" with icon caution)'
+        """
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lidawake-askpass-\(getpid()).sh")
+        do {
+            try script.write(to: url, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
+            return url.path
+        } catch { return nil }
+    }()
+
+    /// Runs with inherited stdio. Returns exit status.
+    /// Password-capable sudo calls (no `-n`) use `-A` with the dialog askpass helper.
     @discardableResult
     private func runInteractive(_ path: String, _ args: [String]) throws -> Int32 {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: path)
         p.arguments = args
+        if path == "/usr/bin/sudo", !args.contains("-n"), let askpass = Self.askpassPath {
+            p.arguments = ["-A"] + args
+            var env = ProcessInfo.processInfo.environment
+            env["SUDO_ASKPASS"] = askpass
+            p.environment = env
+        }
         p.standardInput = FileHandle.standardInput
         p.standardOutput = FileHandle.standardOutput
         p.standardError = FileHandle.standardError

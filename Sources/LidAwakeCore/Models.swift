@@ -81,6 +81,8 @@ public struct ReleaseRecord: Codable, Equatable, Sendable {
 public struct State: Codable, Equatable, Sendable {
     public var leases: [String: Lease] = [:]
     public var awakeSince: Date?
+    /// Start of the current continuous stretch on battery while awake (nil on AC or when idle).
+    public var onBatterySince: Date?
     public var forcedRelease = false
     public var paused = false
     public var bootTime: Date?

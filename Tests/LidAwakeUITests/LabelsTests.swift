@@ -35,7 +35,13 @@ import LidAwakeCore
         #expect(Labels.remainingText(state: s, onAC: false, config: .default, now: now) == "—")
         s.leases["a"] = Lease(session: "a", agent: "claude", startedAt: now, lastSeen: now)
         s.awakeSince = now.addingTimeInterval(-1680)
-        #expect(Labels.remainingText(state: s, onAC: false, config: .default, now: now) == "1시간 32분")
         #expect(Labels.remainingText(state: s, onAC: true, config: .default, now: now) == "7시간 32분")
+        // On battery the budget counts from the unplug, not from awakeSince.
+        s.awakeSince = now.addingTimeInterval(-3 * 3600)
+        s.onBatterySince = now.addingTimeInterval(-1680)
+        #expect(Labels.remainingText(state: s, onAC: false, config: .default, now: now) == "1시간 32분")
+        // Just unplugged, policy hasn't recorded it yet: full battery budget.
+        s.onBatterySince = nil
+        #expect(Labels.remainingText(state: s, onAC: false, config: .default, now: now) == "2시간")
     }
 }

@@ -33,7 +33,8 @@ public enum Labels {
 
     /// Time left until the max awake duration; "—" without leases.
     public static func remainingText(state: State, onAC: Bool, config: Config, now: Date) -> String {
-        guard !state.leases.isEmpty, let since = state.awakeSince else { return "—" }
+        guard !state.leases.isEmpty, let awake = state.awakeSince else { return "—" }
+        let since = onAC ? awake : (state.onBatterySince ?? now)
         let max = onAC ? config.maxOnAC : config.maxOnBattery
         return durationText(max - now.timeIntervalSince(since))
     }

@@ -85,18 +85,57 @@ import Foundation
         #expect(s.forcedRelease)
     }
 
-    @Test func maxDurationUsesCurrentPowerSource() {
-        let ac = Environment(batteryPercent: 80, onAC: true, thermal: .nominal, bootTime: env.bootTime)
-        var s = acq(start, env: ac)
-        var t: TimeInterval = 600
-        while t <= 10200 {
-            s = run(s, .renew(session: "a", agent: "claude", tool: nil), at: t, env: ac)
+    /// Renews session "a" every 600s in (from, to], each step on the env the closure picks.
+    func renewEvery600(_ s0: State, from: TimeInterval, to: TimeInterval,
+                       env pick: (TimeInterval) -> Environment) -> State {
+        var s = s0
+        var t = from + 600
+        while t <= to {
+            s = run(s, .renew(session: "a", agent: "claude", tool: nil), at: t, env: pick(t))
             t += 600
         }
+        return s
+    }
+    var ac: Environment { Environment(batteryPercent: 80, onAC: true, thermal: .nominal, bootTime: env.bootTime) }
+
+    // Commute case: engaged on AC for 3h, then unplugged. The 2h battery budget
+    // starts at the unplug, not at awakeSince.
+    @Test func batteryBudgetStartsWhenUnplugged() {
+        var s = acq(start, env: ac)
+        s = renewEvery600(s, from: 0, to: 10200) { _ in ac }
+        s = run(s, .renew(session: "a", agent: "claude", tool: nil), at: 10800, env: env)   // unplugged
         #expect(s.leases["a"] != nil)
-        s = run(s, .enforce, at: 10800, env: env)
-        #expect(s.leases.isEmpty)
-        #expect(s.lastRelease?.reason == .maxDuration)
+        s = renewEvery600(s, from: 10800, to: 17400) { _ in env }
+        #expect(run(s, .enforce, at: 17999).leases["a"] != nil)
+        let r = run(s, .enforce, at: 18000)   // 10800 + 7200
+        #expect(r.leases.isEmpty)
+        #expect(r.lastRelease?.reason == .maxDuration)
+    }
+
+    @Test func pluggingInResetsBatteryBudget() {
+        var s = acq(start)                                            // battery from t0
+        s = renewEvery600(s, from: 0, to: 3600) { _ in env }
+        s = run(s, .renew(session: "a", agent: "claude", tool: nil), at: 4200, env: ac)     // plugged in
+        s = run(s, .renew(session: "a", agent: "claude", tool: nil), at: 4800, env: env)    // unplugged again
+        s = renewEvery600(s, from: 4800, to: 11400) { _ in env }
+        #expect(run(s, .enforce, at: 11999).leases["a"] != nil)       // would be 7200 from t0 without reset
+        #expect(run(s, .enforce, at: 12000).lastRelease?.reason == .maxDuration)   // 4800 + 7200
+    }
+
+    @Test func maxDurationOnAC() {
+        var s = acq(start, env: ac)
+        s = renewEvery600(s, from: 0, to: 28200) { _ in ac }
+        #expect(s.leases["a"] != nil)
+        let r = run(s, .enforce, at: 28800, env: ac)
+        #expect(r.leases.isEmpty)
+        #expect(r.lastRelease?.reason == .maxDuration)
+    }
+
+    @Test func onBatterySinceClearedWhenLeasesEnd() {
+        var s = acq(start)
+        #expect(s.onBatterySince == t0)
+        s = run(s, .release(session: "a", grace: false), at: 10)
+        #expect(s.onBatterySince == nil)
     }
 
     @Test func batteryBelowFloorReleases() {

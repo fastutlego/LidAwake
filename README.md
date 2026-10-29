@@ -32,8 +32,8 @@ bash scripts/install.sh
 | 신호 끊김 (실행 중인 도구 없음) | 15분 | `staleNoTool` (900초) |
 | 신호 끊김 (실행 중인 도구 있음) | 60분 | `staleWithTool` (3600초) |
 | `Stop` 뒤 유예 | 5분 | `stopGrace` (300초) |
-| 최대 시간 (배터리) | 2시간 | `maxOnBattery` (7200초) |
-| 최대 시간 (전원 연결) | 8시간 | `maxOnAC` (28800초) |
+| 최대 시간 (배터리) | 배터리로 바뀐 뒤 2시간 | `maxOnBattery` (7200초) |
+| 최대 시간 (전원 연결) | 깨어 있기 시작한 뒤 8시간 | `maxOnAC` (28800초) |
 | 배터리 하한 | 10% | `batteryFloorPercent` |
 | 온도 | `critical`에서 해제 | |
 

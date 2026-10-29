@@ -122,9 +122,13 @@ public enum Policy {
 
         if !s.leases.isEmpty {
             if s.awakeSince == nil { s.awakeSince = now }
+            // Battery budget counts only the current stretch on battery, so time spent
+            // on AC before unplugging (e.g. before a commute) doesn't eat into it.
+            if env.onAC { s.onBatterySince = nil } else if s.onBatterySince == nil { s.onBatterySince = now }
+            let windowStart = env.onAC ? s.awakeSince : s.onBatterySince
             let maxDur = env.onAC ? config.maxOnAC : config.maxOnBattery
             var forced: ReleaseReason?
-            if let since = s.awakeSince, now.timeIntervalSince(since) >= maxDur {
+            if let since = windowStart, now.timeIntervalSince(since) >= maxDur {
                 forced = .maxDuration
             } else if belowFloor {
                 forced = .batteryLow
@@ -139,6 +143,7 @@ public enum Policy {
 
         if s.leases.isEmpty {
             s.awakeSince = nil
+            s.onBatterySince = nil
             if let reason = removalReason { s.lastRelease = ReleaseRecord(reason: reason, at: now) }
         }
         return s

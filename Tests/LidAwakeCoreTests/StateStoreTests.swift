@@ -36,6 +36,13 @@ import Foundation
         #expect(fresh.read().leases["a"] == lease("a"))
     }
 
+    @Test func fractionalDatesRoundTrip() throws {
+        let (store, _) = try makeStore()
+        let d = Date(timeIntervalSince1970: 1_800_000_000.123456)
+        try store.update { $0.bootTime = d }
+        #expect(store.read().bootTime == d)
+    }
+
     @Test func concurrentUpdatesDoNotLoseWrites() throws {
         let (store, _) = try makeStore()
         DispatchQueue.concurrentPerform(iterations: 200) { i in

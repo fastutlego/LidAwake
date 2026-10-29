@@ -5,6 +5,7 @@ public enum HookMapper {
         var session_id: String?
         var hook_event_name: String?
         var tool_use_id: String?
+        var notification_type: String?
     }
 
     public static func command(from stdin: Data, agent: String = "claude") -> Command? {
@@ -20,6 +21,11 @@ public enum HookMapper {
             return .renew(session: session, agent: agent, tool: toolID.map { .start($0) })
         case "PostToolUse", "PostToolUseFailure":
             return .renew(session: session, agent: agent, tool: toolID.map { .end($0) })
+        case "PermissionRequest":
+            return .renew(session: session, agent: agent, tool: .endAll)
+        case "Notification":
+            return input.notification_type == "permission_prompt"
+                ? .renew(session: session, agent: agent, tool: .endAll) : nil
         case "SubagentStart", "SubagentStop":
             return .renew(session: session, agent: agent, tool: nil)
         case "Stop", "StopFailure":

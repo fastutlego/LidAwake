@@ -4,6 +4,7 @@ public enum InstallFiles {
     public static let hookEvents: [String] = [
         "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure",
         "SubagentStart", "SubagentStop", "Stop", "StopFailure", "SessionEnd",
+        "PermissionRequest", "Notification",
     ]
     static let matcherEvents: Set<String> = ["PreToolUse", "PostToolUse", "PostToolUseFailure"]
     static let watchdogLabel = "com.fastutle.lidawake.watchdog"
@@ -60,6 +61,13 @@ public enum InstallFiles {
             </array>
             <key>RunAtLoad</key>
             <true/>
+            <key>KeepAlive</key>
+            <dict>
+                <key>SuccessfulExit</key>
+                <false/>
+            </dict>
+            <key>ThrottleInterval</key>
+            <integer>10</integer>
         </dict>
         </plist>
 
@@ -161,6 +169,18 @@ public struct Installer {
         if s != 0 { throw InstallError("\(path) \(args.joined(separator: " ")) failed (exit \(s))") }
     }
 
+    /// bootout is asynchronous; bootstrap right after it can fail transiently.
+    private func bootstrapWithRetry(_ path: String, _ args: [String]) throws {
+        var last: Error?
+        for attempt in 1...3 {
+            do { try mustRun(path, args); return } catch {
+                last = error
+                if attempt < 3 { usleep(500_000) }
+            }
+        }
+        throw last ?? InstallError("bootstrap failed")
+    }
+
     private func tempFile(_ contents: String) throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("lidawake-\(UUID().uuidString)")
@@ -222,7 +242,7 @@ public struct Installer {
         step(1, total, "Checking SleepDisabled and settings.json…")
         let settings = try readSettings()
         if let r = runProcess("/usr/bin/pmset", ["-g"]), PmsetParser.sleepDisabled(fromPmsetG: r.stdout) {
-            throw InstallError("SleepDisabled is already 1 — run 'sudo pmset -a disablesleep 0' first")
+            throw InstallError("SleepDisabled is already 1 — run 'lidawake release --all', then 'sudo pmset -a disablesleep 0', and retry")
         }
 
         step(2, total, "Installing sudoers rule (password may be requested)…")
@@ -238,14 +258,14 @@ public struct Installer {
         try mustRun("/usr/bin/sudo", ["/usr/bin/install", "-o", "root", "-g", "wheel", "-m", "0644",
                                       daemonTmp.path, daemonPath])
         _ = try runInteractive("/usr/bin/sudo", ["/bin/launchctl", "bootout", "system/\(InstallFiles.bootResetLabel)"])
-        try mustRun("/usr/bin/sudo", ["/bin/launchctl", "bootstrap", "system", daemonPath])
+        try bootstrapWithRetry("/usr/bin/sudo", ["/bin/launchctl", "bootstrap", "system", daemonPath])
 
         step(4, total, "Installing watchdog agent…")
         try FileManager.default.createDirectory(
             at: agentURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try InstallFiles.watchdogPlist(cliPath: cliPath).write(to: agentURL, atomically: true, encoding: .utf8)
         _ = try runInteractive("/bin/launchctl", ["bootout", "\(guiDomain)/\(InstallFiles.watchdogLabel)"])
-        try mustRun("/bin/launchctl", ["bootstrap", guiDomain, agentURL.path])
+        try bootstrapWithRetry("/bin/launchctl", ["bootstrap", guiDomain, agentURL.path])
 
         step(5, total, "Merging Claude Code hooks into \(settingsURL.path)…")
         try backupSettings()

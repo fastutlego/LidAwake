@@ -20,7 +20,7 @@ public struct Environment: Sendable, Equatable {
     }
 }
 
-public enum ToolEvent: Equatable, Sendable { case start(String), end(String) }
+public enum ToolEvent: Equatable, Sendable { case start(String), end(String), endAll }
 
 public enum Command: Equatable, Sendable {
     case acquire(session: String, agent: String)
@@ -59,6 +59,7 @@ public enum Policy {
             switch tool {
             case .start(let id): lease.runningTools[id] = now
             case .end(let id): lease.runningTools.removeValue(forKey: id)
+            case .endAll: lease.runningTools.removeAll()
             case nil: break
             }
         }
@@ -71,6 +72,7 @@ public enum Policy {
                     ?? Lease(session: session, agent: agent, startedAt: now, lastSeen: now)
                 lease.lastSeen = now
                 lease.graceSince = nil
+                lease.runningTools.removeAll()
                 s.leases[session] = lease
             }
         case .renew(let session, let agent, let tool):
@@ -87,6 +89,7 @@ public enum Policy {
         case .release(let session, let grace):
             if grace {
                 s.leases[session]?.graceSince = now
+                s.leases[session]?.runningTools.removeAll()
             } else if s.leases.removeValue(forKey: session) != nil, s.leases.isEmpty {
                 removalReason = .sessionsEnded
             }

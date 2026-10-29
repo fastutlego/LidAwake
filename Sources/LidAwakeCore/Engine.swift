@@ -58,7 +58,7 @@ public struct Engine: Sendable {
                             lines.append("engage sessions=\(n.leases.count) \(summary)")
                         } else {
                             // Only sleep the machine if LidAwake itself had kept it awake.
-                            needSleep = storedEngaged
+                            needSleep = storedEngaged && n.lastRelease?.reason != .reboot
                             let reason = storedEngaged ? (n.lastRelease?.reason ?? .manual).rawValue : "drift"
                             lines.append("release reason=\(reason) \(summary)")
                         }

@@ -58,6 +58,9 @@ case "install", "uninstall":
     var buf = [CChar](repeating: 0, count: Int(size))
     _ = _NSGetExecutablePath(&buf, &size)
     let cli = URL(fileURLWithPath: String(decoding: buf.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)).resolvingSymlinksInPath().standardizedFileURL.path
+    if cli.contains("/.build/") {
+        FileHandle.standardError.write(Data("warning: hooks and watchdog will point into a build folder; prefer scripts/install.sh\n".utf8))
+    }
     let installer = Installer(cliPath: cli)
     do {
         if args[0] == "install" { try installer.install() } else { try installer.uninstall() }

@@ -9,7 +9,7 @@ public struct StateStore: Sendable {
     public func read() -> State {
         guard let data = try? Data(contentsOf: paths.state) else { return State() }
         let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
+        decoder.dateDecodingStrategy = .secondsSince1970
         return (try? decoder.decode(State.self, from: data)) ?? State()
     }
 
@@ -33,7 +33,7 @@ public struct StateStore: Sendable {
         let result = try body(&state)
 
         let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
+        encoder.dateEncodingStrategy = .secondsSince1970
         encoder.outputFormatting = [.sortedKeys]
         let data = try encoder.encode(state)
 

@@ -58,6 +58,8 @@ import Foundation
         #expect(b["Label"] as? String == "com.fastutle.lidawake.bootreset")
         #expect(b["ProgramArguments"] as? [String] == ["/usr/bin/pmset", "-a", "disablesleep", "0"])
         #expect(b["RunAtLoad"] as? Bool == true)
+        #expect((b["KeepAlive"] as? [String: Any])?["SuccessfulExit"] as? Bool == false)
+        #expect(b["ThrottleInterval"] as? Int == 10)
     }
 
     private func original() -> [String: Any] {
@@ -83,7 +85,7 @@ import Foundation
         let pre = ((m["hooks"] as? [String: Any])?["PreToolUse"] as? [[String: Any]]) ?? []
         let cmds = pre.flatMap { ($0["hooks"] as? [[String: Any]]) ?? [] }.compactMap { $0["command"] as? String }
         #expect(cmds.contains("other.sh"))
-        #expect(InstallFiles.hookEvents.count == 9)
+        #expect(InstallFiles.hookEvents.count == 11)
         for e in InstallFiles.hookEvents { #expect(lidawakeCount(m, e) == 1) }
         let group = pre.first { ($0["matcher"] as? String) == "*" }
         #expect(group != nil)

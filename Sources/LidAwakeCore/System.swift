@@ -111,7 +111,7 @@ public struct MacProbe: SystemProbe {
             break
         }
         guard let pct = percent else { return (nil, true) }
-        let src = IOPSGetProvidingPowerSourceType(info)?.takeRetainedValue() as String?
+        let src = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() as String?
         return (pct, src == kIOPSACPowerValue)
     }
 

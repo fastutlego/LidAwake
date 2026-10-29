@@ -65,11 +65,18 @@ bash scripts/install.sh
 
 ## 문제 해결
 
-맥이 잠들지 않거나 상태가 의심스러우면 직접 되돌립니다.
+맥이 잠들지 않거나 상태가 의심스러우면 먼저 임대(lease)를 풀어야 합니다.
 
 ```bash
+~/.local/bin/lidawake release --all   # 또는 메뉴의 "지금 모두 해제" / "일시 중지"
+pmset -g | grep SleepDisabled         # 여전히 1일 때만 아래를 실행
 sudo pmset -a disablesleep 0
-pmset -g | grep SleepDisabled   # SleepDisabled 0 이어야 정상
 ```
 
+임대가 남아 있으면 감시 프로세스가 60초 안에 `disablesleep`을 다시 켭니다. 그래서 `sudo pmset`만 먼저 실행하면 되돌려집니다.
+
 메뉴에 "권한 오류"가 보이면 `~/.local/bin/lidawake install`을 다시 실행하세요.
+
+### 재설치 확인
+
+`scripts/install.sh`로 재설치한 뒤 `~/.local/bin/lidawake status`가 종료 코드 0으로 끝나는지 확인합니다(`echo $?`). 서명된 바이너리를 같은 inode에 덮어쓰면 macOS가 SIGKILL(137)로 죽이기 때문에, 스크립트는 새 파일로 교체합니다.

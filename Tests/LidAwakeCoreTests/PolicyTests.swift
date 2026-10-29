@@ -192,6 +192,35 @@ import Foundation
         #expect(r.leases["a"] == nil)
     }
 
+    @Test func fractionalBootTimeDriftIsNotReboot() {
+        let e1 = Environment(batteryPercent: 80, onAC: false, thermal: .nominal, bootTime: t0 - 3600 + 0.9)
+        let e2 = Environment(batteryPercent: 80, onAC: false, thermal: .nominal, bootTime: t0 - 3600 + 1.1)
+        var s = State(); s.bootTime = e1.bootTime
+        s = run(s, .acquire(session: "a", agent: "claude"), env: e1)
+        let r = run(s, .enforce, at: 5, env: e2)
+        #expect(r.leases["a"] != nil)
+    }
+
+    @Test func stopClearsRunningTools() {
+        var s = run(start, .renew(session: "t", agent: "claude", tool: .start("t1")))
+        s = run(s, .release(session: "t", grace: true), at: 10)
+        #expect(s.leases["t"]?.runningTools.isEmpty == true)
+    }
+
+    @Test func acquireClearsRunningTools() {
+        var s = run(start, .renew(session: "t", agent: "claude", tool: .start("t1")))
+        s = run(s, .acquire(session: "t", agent: "claude"), at: 10)
+        #expect(s.leases["t"]?.runningTools.isEmpty == true)
+    }
+
+    @Test func endAllClearsRunningTools() {
+        var s = run(start, .renew(session: "t", agent: "claude", tool: .start("t1")))
+        s = run(s, .renew(session: "t", agent: "claude", tool: .endAll), at: 10)
+        #expect(s.leases["t"]?.runningTools.isEmpty == true)
+        s = run(s, .enforce, at: 910)
+        #expect(s.leases.isEmpty)
+    }
+
     @Test func bootTimeWithinOneSecondIsNotReboot() {
         let s = acq(start)
         let e = Environment(batteryPercent: 80, onAC: false, thermal: .nominal, bootTime: env.bootTime + 0.6)

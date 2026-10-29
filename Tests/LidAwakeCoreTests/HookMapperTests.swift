@@ -23,6 +23,14 @@ import Foundation
         #expect(map(ev("SessionEnd")) == .release(session: "s1", grace: false))
     }
 
+    @Test func permissionEventsEndAllTools() {
+        #expect(map(ev("PermissionRequest", tool: nil)) == .renew(session: "s1", agent: "claude", tool: .endAll))
+        #expect(map("{\"session_id\":\"s1\",\"hook_event_name\":\"Notification\",\"notification_type\":\"permission_prompt\"}")
+            == .renew(session: "s1", agent: "claude", tool: .endAll))
+        #expect(map("{\"session_id\":\"s1\",\"hook_event_name\":\"Notification\",\"notification_type\":\"idle_prompt\"}") == nil)
+        #expect(map(ev("Notification", tool: nil)) == nil)
+    }
+
     @Test func invalidInputYieldsNil() {
         #expect(HookMapper.command(from: Data()) == nil)
         #expect(map("hello") == nil)

@@ -7,12 +7,12 @@ import LidAwakeCore
 let args = Array(CommandLine.arguments.dropFirst())
 
 func value(_ flag: String) -> String? {
-    guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
+    guard let i = args.firstIndex(of: flag), i + 1 < args.count, !args[i + 1].hasPrefix("--") else { return nil }
     return args[i + 1]
 }
 
 func readStdin() -> Data {
-    isatty(0) == 0 ? FileHandle.standardInput.readDataToEndOfFile() : Data()
+    isatty(0) == 0 ? ((try? FileHandle.standardInput.readToEnd()) ?? nil) ?? Data() : Data()
 }
 
 func sessionFromStdin(_ data: Data) -> String? {
@@ -92,6 +92,7 @@ case "pause": Engine.live().run(.pause)
 case "resume": Engine.live().run(.resume)
 case "enforce": Engine.live().run(.enforce)
 default:
-    break
+    FileHandle.standardError.write(Data("usage: lidawake hook|acquire|renew|release|pause|resume|enforce|status [--json]|install|uninstall\n".utf8))
+    exit(2)
 }
 exit(0)

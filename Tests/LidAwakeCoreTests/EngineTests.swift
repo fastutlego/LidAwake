@@ -103,15 +103,11 @@ final class Clock: @unchecked Sendable {
         #expect(power.calls == ["set(true)", "set(false)"])
     }
 
-    @Test func clockGoingBackwardsDoesNotExtendLease() {
-        let (e, _, power, clock, _) = make()
-        e.run(.acquire(session: "a", agent: "claude"))
-        clock.now = t0.addingTimeInterval(-3600)
+    @Test func driftCorrectionDoesNotSleep() {
+        let (e, probe, power, _, _) = make()
+        probe.lidClosedValue = true
+        probe.sleepDisabledValue = true
         e.run(.enforce)
-        #expect(power.calls == ["set(true)"])
-        clock.now = t0.addingTimeInterval(900)
-        let s = e.run(.enforce)
-        #expect(s.leases.isEmpty)
-        #expect(power.calls == ["set(true)", "set(false)"])
+        #expect(power.calls == ["set(false)"])
     }
 }

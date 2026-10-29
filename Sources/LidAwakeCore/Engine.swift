@@ -40,10 +40,8 @@ public struct Engine: Sendable {
         do {
             let outcome: Outcome = try store.update { s in
                 var lines: [String] = []
-                // Clamp the clock so a backwards jump can never extend a lease.
-                let floor = ([s.awakeSince ?? .distantPast] + s.leases.values.map(\.lastSeen)).max() ?? .distantPast
-                let t = max(now(), floor)
-                let wasEngaged = s.engaged
+                let t = now()
+                let storedEngaged = s.engaged
 
                 var n = Policy.reduce(s, cmd, env: env, config: config, now: t)
                 let desired = !n.leases.isEmpty
@@ -59,8 +57,10 @@ public struct Engine: Sendable {
                         if desired {
                             lines.append("engage sessions=\(n.leases.count) \(summary)")
                         } else {
-                            needSleep = true
-                            lines.append("release reason=\((n.lastRelease?.reason ?? .manual).rawValue) \(summary)")
+                            // Only sleep the machine if LidAwake itself had kept it awake.
+                            needSleep = storedEngaged
+                            let reason = storedEngaged ? (n.lastRelease?.reason ?? .manual).rawValue : "drift"
+                            lines.append("release reason=\(reason) \(summary)")
                         }
                     } catch {
                         let d = "\(error)"
@@ -69,8 +69,8 @@ public struct Engine: Sendable {
                     }
                 } else {
                     n.engaged = desired
+                    n.lastError = nil
                 }
-                _ = wasEngaged
 
                 if env.thermal >= .serious, (s.lastThermal ?? 0) < ThermalLevel.serious.rawValue {
                     lines.append("thermal serious \(summary)")

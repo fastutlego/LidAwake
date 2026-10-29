@@ -53,11 +53,11 @@ switch args.first {
 case "status":
     printStatus(json: args.contains("--json"))
 case "install", "uninstall":
-    let raw = CommandLine.arguments[0]
-    let cli = raw.hasPrefix("/")
-        ? URL(fileURLWithPath: raw).standardizedFileURL.path
-        : URL(fileURLWithPath: raw, relativeTo: URL(fileURLWithPath: FileManager.default.currentDirectoryPath))
-            .standardizedFileURL.path
+    var size: UInt32 = 0
+    _ = _NSGetExecutablePath(nil, &size)
+    var buf = [CChar](repeating: 0, count: Int(size))
+    _ = _NSGetExecutablePath(&buf, &size)
+    let cli = URL(fileURLWithPath: String(decoding: buf.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)).resolvingSymlinksInPath().standardizedFileURL.path
     let installer = Installer(cliPath: cli)
     do {
         if args[0] == "install" { try installer.install() } else { try installer.uninstall() }

@@ -12,18 +12,35 @@ import Foundation
         #expect(InstallFiles.sudoers(user: "hasung.jung") == expected)
     }
 
-    @Test func sudoersPassesVisudo() throws {
+    private func visudo(_ text: String) throws -> (status: Int32, stderr: String)? {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("lidawake-sudoers-\(UUID().uuidString)")
-        try InstallFiles.sudoers(user: "hasung.jung").write(to: url, atomically: true, encoding: .utf8)
+        try text.write(to: url, atomically: true, encoding: .utf8)
         defer { try? FileManager.default.removeItem(at: url) }
-        let r = runProcess("/usr/sbin/visudo", ["-cf", url.path], timeout: 10)
-        if let r, r.status == 0 {
-            #expect(r.status == 0)
+        return runProcess("/usr/sbin/visudo", ["-cf", url.path], timeout: 10).map { ($0.status, $0.stderr) }
+    }
+
+    private func permissionProblem(_ r: (status: Int32, stderr: String)?) -> Bool {
+        guard let r else { return true }
+        let e = r.stderr.lowercased()
+        return e.contains("permission denied") || e.contains("must be root") || e.contains("operation not permitted")
+    }
+
+    @Test func sudoersPassesVisudo() throws {
+        let r = try visudo(InstallFiles.sudoers(user: "hasung.jung"))
+        if permissionProblem(r) {
+            withKnownIssue("visudo needs privileges here") { #expect(r?.status == 0) }
         } else {
-            withKnownIssue("visudo may require privileges in this environment") {
-                #expect(r?.status == 0)
-            }
+            #expect(r?.status == 0)
+        }
+    }
+
+    @Test func sudoersMalformedFailsVisudo() throws {
+        let r = try visudo("x ALL=(root NOPASSWD\n")
+        if permissionProblem(r) {
+            withKnownIssue("visudo needs privileges here") { #expect(r?.status != 0 && r != nil) }
+        } else {
+            #expect(r?.status != 0)
         }
     }
 
@@ -73,7 +90,7 @@ import Foundation
         let stop = ((m["hooks"] as? [String: Any])?["Stop"] as? [[String: Any]])?.first
         #expect(stop?["matcher"] == nil)
         let h = (stop?["hooks"] as? [[String: Any]])?.first
-        #expect(h?["command"] as? String == "/opt/bin/lidawake hook")
+        #expect(h?["command"] as? String == "'/opt/bin/lidawake' hook")
         #expect(h?["timeout"] as? Int == 5)
     }
 
@@ -93,8 +110,11 @@ import Foundation
     }
 
     @Test func quotedPathIsRecognized() {
-        let m = InstallFiles.mergeHooks(into: [:], cliPath: "/Users/a b/lidawake")
-        #expect(lidawakeCount(m, "Stop") == 1)
-        #expect(NSDictionary(dictionary: InstallFiles.removeHooks(from: m)).isEqual(to: [:]))
+        for path in ["/Users/a b/lidawake", "/Users/o'brien/lidawake"] {
+            let m = InstallFiles.mergeHooks(into: [:], cliPath: path)
+            #expect(lidawakeCount(m, "Stop") == 1)
+            #expect(NSDictionary(dictionary: InstallFiles.removeHooks(from: m)).isEqual(to: [:]))
+        }
+        #expect(InstallFiles.hookCommand(cliPath: "/a'b/lidawake") == "'/a'\\''b/lidawake' hook")
     }
 }

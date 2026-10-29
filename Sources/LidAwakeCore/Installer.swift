@@ -67,7 +67,7 @@ public enum InstallFiles {
     }
 
     static func hookCommand(cliPath: String) -> String {
-        cliPath.contains(" ") ? "'\(cliPath)' hook" : "\(cliPath) hook"
+        "'" + cliPath.replacingOccurrences(of: "'", with: "'\\''") + "' hook"
     }
 
     static func isLidAwakeHook(_ h: [String: Any]) -> Bool {
@@ -170,18 +170,28 @@ public struct Installer {
 
     private func step(_ n: Int, _ total: Int, _ text: String) {
         print("[\(n)/\(total)] \(text)")
+        fflush(stdout)
     }
 
     // MARK: settings.json
 
     private func readSettings() throws -> [String: Any] {
         guard FileManager.default.fileExists(atPath: settingsURL.path) else { return [:] }
-        let data = try Data(contentsOf: settingsURL)
-        if data.allSatisfy({ $0 == 0x20 || $0 == 0x0A || $0 == 0x0D || $0 == 0x09 }) { return [:] }
-        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw InstallError("\(settingsURL.path) is not a JSON object")
+        let data: Data
+        do { data = try Data(contentsOf: settingsURL) } catch {
+            throw InstallError("cannot read \(settingsURL.path): \(error)")
         }
-        return obj
+        if data.allSatisfy({ $0 == 0x20 || $0 == 0x0A || $0 == 0x0D || $0 == 0x09 }) { return [:] }
+        do {
+            guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                throw InstallError("\(settingsURL.path) is not a JSON object")
+            }
+            return obj
+        } catch let e as InstallError {
+            throw e
+        } catch {
+            throw InstallError("\(settingsURL.path) is not valid JSON: \(error.localizedDescription)")
+        }
     }
 
     private func backupSettings() throws {
@@ -205,7 +215,12 @@ public struct Installer {
 
     public func install() throws {
         let total = 6
-        step(1, total, "Checking SleepDisabled…")
+        if getuid() == 0 { throw InstallError("run without sudo; you'll be prompted for your password when needed") }
+        guard FileManager.default.isExecutableFile(atPath: cliPath) else {
+            throw InstallError("\(cliPath) is not an existing executable file")
+        }
+        step(1, total, "Checking SleepDisabled and settings.json…")
+        let settings = try readSettings()
         if let r = runProcess("/usr/bin/pmset", ["-g"]), PmsetParser.sleepDisabled(fromPmsetG: r.stdout) {
             throw InstallError("SleepDisabled is already 1 — run 'sudo pmset -a disablesleep 0' first")
         }
@@ -233,26 +248,33 @@ public struct Installer {
         try mustRun("/bin/launchctl", ["bootstrap", guiDomain, agentURL.path])
 
         step(5, total, "Merging Claude Code hooks into \(settingsURL.path)…")
-        let settings = try readSettings()
         try backupSettings()
         try writeSettings(InstallFiles.mergeHooks(into: settings, cliPath: cliPath))
 
         step(6, total, "Verifying passwordless pmset…")
-        let s = try runInteractive("/usr/bin/sudo", ["-n", "/usr/bin/pmset", "-a", "disablesleep", "0"])
+        let s = try runInteractive("/usr/bin/sudo", ["-n", "-k", "/usr/bin/pmset", "-a", "disablesleep", "0"])
         if s != 0 { throw InstallError("verification failed: 'sudo -n pmset -a disablesleep 0' exited \(s)") }
         print("LidAwake installed.")
     }
 
     public func uninstall() throws {
         let total = 6
+        if getuid() == 0 { throw InstallError("run without sudo; you'll be prompted for your password when needed") }
         step(1, total, "Releasing all leases…")
         Engine.live().run(.releaseAll)
 
         step(2, total, "Removing Claude Code hooks…")
-        if FileManager.default.fileExists(atPath: settingsURL.path) {
-            let settings = try readSettings()
-            try backupSettings()
-            try writeSettings(InstallFiles.removeHooks(from: settings))
+        do {
+            if FileManager.default.fileExists(atPath: settingsURL.path) {
+                let settings = try readSettings()
+                let cleaned = InstallFiles.removeHooks(from: settings)
+                if !NSDictionary(dictionary: cleaned).isEqual(to: settings) {
+                    try backupSettings()
+                    try writeSettings(cleaned)
+                }
+            }
+        } catch {
+            FileHandle.standardError.write(Data("warning: skipping hook removal: \(error)\n".utf8))
         }
 
         step(3, total, "Removing watchdog agent…")

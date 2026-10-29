@@ -3,6 +3,7 @@ import Observation
 import ServiceManagement
 import UserNotifications
 import LidAwakeCore
+import LidAwakeUI
 
 @MainActor @Observable final class StatusModel {
     var state: State
@@ -14,6 +15,8 @@ import LidAwakeCore
     private let probe = MacProbe()
     private let paths: Paths
     private var notificationsAsked = false
+    private var notifiedSerious = false
+    private var prevError: String?
 
     init() {
         let paths = Paths.current()
@@ -30,20 +33,23 @@ import LidAwakeCore
 
     /// Reads state only; never makes policy decisions.
     func refresh() {
-        let old = state
         let new = store.read()
         let newEnv = probe.environment()
         config = Config.load(from: paths.config)
         state = new
         env = newEnv
 
-        if !new.leases.isEmpty, newEnv.thermal >= .serious,
-           (old.lastThermal ?? 0) < ThermalLevel.serious.rawValue {
-            notify(title: "LidAwake", body: "기기 온도가 \(Self.thermalLabel(newEnv.thermal))입니다.")
+        // Edge detection on live in-memory values only.
+        if newEnv.thermal < .serious {
+            notifiedSerious = false
+        } else if !new.leases.isEmpty, !notifiedSerious {
+            notifiedSerious = true
+            notify(title: "LidAwake", body: "기기 온도가 \(Labels.thermalLabel(newEnv.thermal))입니다.")
         }
-        if old.lastError == nil, let err = new.lastError {
+        if prevError == nil, let err = new.lastError {
             notify(title: "LidAwake 권한 오류", body: "lidawake install을 다시 실행하세요. (\(err))")
         }
+        prevError = new.lastError
     }
 
     func releaseAll() { runEngine(.releaseAll) }
@@ -57,47 +63,16 @@ import LidAwakeCore
     }
 
     var remainingText: String {
-        guard let since = state.awakeSince, isAwake else { return "—" }
-        let max = env.onAC ? config.maxOnAC : config.maxOnBattery
-        return Self.durationText(max - Date().timeIntervalSince(since))
+        Labels.remainingText(state: state, onAC: env.onAC, config: config, now: Date())
     }
 
     func elapsedText(_ lease: Lease) -> String {
-        Self.durationText(Date().timeIntervalSince(lease.startedAt))
+        Labels.durationText(Date().timeIntervalSince(lease.startedAt))
     }
 
     var sortedLeases: [Lease] { state.leases.values.sorted { $0.startedAt < $1.startedAt } }
 
     // MARK: - Labels
-
-    nonisolated static func durationText(_ seconds: TimeInterval) -> String {
-        let total = Int(Swift.max(0, seconds)) / 60
-        let h = total / 60, m = total % 60
-        if h > 0 { return m > 0 ? "\(h)시간 \(m)분" : "\(h)시간" }
-        return "\(m)분"
-    }
-
-    nonisolated static func thermalLabel(_ t: ThermalLevel) -> String {
-        switch t {
-        case .nominal: "정상"
-        case .fair: "약간 높음"
-        case .serious: "높음"
-        case .critical: "위험"
-        }
-    }
-
-    nonisolated static func reasonLabel(_ r: ReleaseReason) -> String {
-        switch r {
-        case .stale: "신호 끊김"
-        case .sessionsEnded: "작업 끝남"
-        case .maxDuration: "최대 시간 도달"
-        case .batteryLow: "배터리 부족"
-        case .thermalCritical: "과열"
-        case .manual: "수동 해제"
-        case .paused: "일시 중지"
-        case .reboot: "재부팅"
-        }
-    }
 
     // MARK: - Notifications
 

@@ -1,6 +1,7 @@
 import SwiftUI
 import ServiceManagement
 import LidAwakeCore
+import LidAwakeUI
 
 @main
 struct LidAwakeApp: App {
@@ -44,9 +45,9 @@ struct LidAwakeApp: App {
         }
         Divider()
         Text("배터리 \(model.env.batteryPercent.map { "\($0)%" } ?? "—") (하한 \(model.config.batteryFloorPercent)%)")
-        Text("온도: \(StatusModel.thermalLabel(model.env.thermal))")
+        Text("온도: \(Labels.thermalLabel(model.env.thermal))")
         if let r = s.lastRelease {
-            Text("마지막 해제: \(StatusModel.reasonLabel(r.reason))")
+            Text("마지막 해제: \(Labels.reasonLabel(r.reason))")
         }
         Divider()
         Button("지금 모두 해제") { model.releaseAll() }

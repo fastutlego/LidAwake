@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 bash scripts/build-app.sh
-BIN="$(swift build -c release --show-bin-path)"
+BIN="$(swift build -c release --show-bin-path)"   # build-app.sh already built release
 
 mkdir -p "$HOME/Applications" "$HOME/.local/bin"
 rm -rf "$HOME/Applications/LidAwake.app"

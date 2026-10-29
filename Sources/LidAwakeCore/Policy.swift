@@ -1,0 +1,141 @@
+import Foundation
+
+public enum ThermalLevel: Int, Codable, Sendable, Comparable {
+    case nominal, fair, serious, critical
+
+    public static func < (a: ThermalLevel, b: ThermalLevel) -> Bool { a.rawValue < b.rawValue }
+}
+
+public struct Environment: Sendable, Equatable {
+    public var batteryPercent: Int?
+    public var onAC: Bool
+    public var thermal: ThermalLevel
+    public var bootTime: Date
+
+    public init(batteryPercent: Int?, onAC: Bool, thermal: ThermalLevel, bootTime: Date) {
+        self.batteryPercent = batteryPercent
+        self.onAC = onAC
+        self.thermal = thermal
+        self.bootTime = bootTime
+    }
+}
+
+public enum ToolEvent: Equatable, Sendable { case start(String), end(String) }
+
+public enum Command: Equatable, Sendable {
+    case acquire(session: String, agent: String)
+    case renew(session: String, agent: String, tool: ToolEvent?)
+    case release(session: String, grace: Bool)
+    case releaseAll, pause, resume, enforce
+}
+
+/// Pure release policy. No I/O, no `Date()`: `now` is the only clock.
+/// Does not touch `engaged` or `lastError`; the Engine owns those.
+public enum Policy {
+    public static func reduce(_ s: State, _ c: Command, env: Environment, config: Config, now: Date) -> State {
+        var s = s
+        var removalReason: ReleaseReason?
+
+        func clearAll(_ reason: ReleaseReason) {
+            if !s.leases.isEmpty { removalReason = reason }
+            s.leases.removeAll()
+        }
+
+        // 1. Reboot detection.
+        if let boot = s.bootTime, boot != env.bootTime {
+            clearAll(.reboot)
+            s.awakeSince = nil
+            s.forcedRelease = false
+        }
+        s.bootTime = env.bootTime
+
+        // 2. Apply command.
+        let belowFloor = !env.onAC && (env.batteryPercent.map { $0 < config.batteryFloorPercent } ?? false)
+        let blocked = s.paused || env.thermal == .critical || belowFloor
+
+        func record(_ tool: ToolEvent?, on lease: inout Lease) {
+            switch tool {
+            case .start(let id): lease.runningTools[id] = now
+            case .end(let id): lease.runningTools.removeValue(forKey: id)
+            case nil: break
+            }
+        }
+
+        switch c {
+        case .acquire(let session, let agent):
+            if !blocked {
+                s.forcedRelease = false
+                var lease = s.leases[session]
+                    ?? Lease(session: session, agent: agent, startedAt: now, lastSeen: now)
+                lease.lastSeen = now
+                lease.graceSince = nil
+                s.leases[session] = lease
+            }
+        case .renew(let session, let agent, let tool):
+            if var lease = s.leases[session] {
+                lease.lastSeen = now
+                lease.graceSince = nil
+                record(tool, on: &lease)
+                s.leases[session] = lease
+            } else if !(blocked || s.forcedRelease) {
+                var lease = Lease(session: session, agent: agent, startedAt: now, lastSeen: now)
+                record(tool, on: &lease)
+                s.leases[session] = lease
+            }
+        case .release(let session, let grace):
+            if grace {
+                s.leases[session]?.graceSince = now
+            } else if s.leases.removeValue(forKey: session) != nil, s.leases.isEmpty {
+                removalReason = .sessionsEnded
+            }
+        case .releaseAll:
+            clearAll(.manual)
+            s.forcedRelease = true
+        case .pause:
+            s.paused = true
+            clearAll(.paused)
+            s.forcedRelease = true
+        case .resume:
+            s.paused = false
+        case .enforce:
+            break
+        }
+
+        // 3. Evaluate.
+        for (id, lease) in s.leases {
+            if let g = lease.graceSince, now.timeIntervalSince(g) >= config.stopGrace {
+                s.leases.removeValue(forKey: id)
+                removalReason = .sessionsEnded
+            } else {
+                let limit = lease.runningTools.isEmpty ? config.staleNoTool : config.staleWithTool
+                if now.timeIntervalSince(lease.lastSeen) >= limit {
+                    s.leases.removeValue(forKey: id)
+                    removalReason = .stale
+                }
+            }
+        }
+
+        if !s.leases.isEmpty {
+            if s.awakeSince == nil { s.awakeSince = now }
+            let maxDur = env.onAC ? config.maxOnAC : config.maxOnBattery
+            var forced: ReleaseReason?
+            if let since = s.awakeSince, now.timeIntervalSince(since) >= maxDur {
+                forced = .maxDuration
+            } else if belowFloor {
+                forced = .batteryLow
+            } else if env.thermal == .critical {
+                forced = .thermalCritical
+            }
+            if let reason = forced {
+                clearAll(reason)
+                s.forcedRelease = true
+            }
+        }
+
+        if s.leases.isEmpty, let reason = removalReason {
+            s.awakeSince = nil
+            s.lastRelease = ReleaseRecord(reason: reason, at: now)
+        }
+        return s
+    }
+}

@@ -1,0 +1,183 @@
+import Testing
+import Foundation
+@testable import LidAwakeCore
+
+@Suite struct PolicyTests {
+    let t0 = Date(timeIntervalSince1970: 1_000_000)
+    var env: Environment { Environment(batteryPercent: 80, onAC: false, thermal: .nominal, bootTime: t0 - 3600) }
+    var start: State { var s = State(); s.bootTime = env.bootTime; return s }
+    let cfg = Config.default
+
+    func run(_ s: State, _ c: Command, at dt: TimeInterval = 0, env e: Environment? = nil) -> State {
+        Policy.reduce(s, c, env: e ?? env, config: cfg, now: t0 + dt)
+    }
+    func acq(_ s: State, _ id: String = "a", at dt: TimeInterval = 0, env e: Environment? = nil) -> State {
+        run(s, .acquire(session: id, agent: "claude"), at: dt, env: e)
+    }
+
+    @Test func acquireCreatesLeaseAndAwakeSince() {
+        let s = acq(start)
+        #expect(s.leases["a"] != nil)
+        #expect(s.awakeSince == t0)
+    }
+
+    @Test func twoSessionsBothHeld() {
+        var s = acq(start, "a")
+        s = acq(s, "b", at: 5)
+        s = run(s, .release(session: "a", grace: false), at: 10)
+        #expect(s.leases["b"] != nil)
+        #expect(s.leases["a"] == nil)
+        #expect(s.awakeSince == t0)
+    }
+
+    @Test func staleNoToolAt900s() {
+        let s = acq(start)
+        #expect(run(s, .enforce, at: 899).leases["a"] != nil)
+        let r = run(s, .enforce, at: 900)
+        #expect(r.leases.isEmpty)
+        #expect(r.lastRelease?.reason == .stale)
+    }
+
+    @Test func runningToolExtendsTo3600s() {
+        let s = run(start, .renew(session: "a", agent: "claude", tool: .start("t1")))
+        #expect(run(s, .enforce, at: 1800).leases["a"] != nil)
+        #expect(run(s, .enforce, at: 3600).leases.isEmpty)
+    }
+
+    @Test func toolEndRestores900s() {
+        var s = run(start, .renew(session: "a", agent: "claude", tool: .start("t1")))
+        s = run(s, .renew(session: "a", agent: "claude", tool: .end("t1")), at: 10)
+        #expect(run(s, .enforce, at: 910).leases.isEmpty)
+    }
+
+    @Test func graceExpiresAfter300s() {
+        var s = acq(start)
+        s = run(s, .release(session: "a", grace: true))
+        #expect(run(s, .enforce, at: 299).leases["a"] != nil)
+        let r = run(s, .enforce, at: 300)
+        #expect(r.leases.isEmpty)
+        #expect(r.lastRelease?.reason == .sessionsEnded)
+    }
+
+    @Test func renewDuringGraceCancelsGrace() {
+        var s = acq(start)
+        s = run(s, .release(session: "a", grace: true))
+        s = run(s, .renew(session: "a", agent: "claude", tool: nil), at: 100)
+        #expect(run(s, .enforce, at: 400).leases["a"] != nil)
+    }
+
+    @Test func renewWithoutLeaseCreatesLease() {
+        let s = run(start, .renew(session: "a", agent: "claude", tool: nil))
+        #expect(s.leases["a"] != nil)
+    }
+
+    @Test func maxDurationOnBattery() {
+        var s = acq(start)
+        var t: TimeInterval = 600
+        while t <= 6600 {
+            s = run(s, .renew(session: "a", agent: "claude", tool: nil), at: t)
+            t += 600
+        }
+        #expect(s.leases["a"] != nil)
+        s = run(s, .enforce, at: 7200)
+        #expect(s.leases.isEmpty)
+        #expect(s.lastRelease?.reason == .maxDuration)
+        #expect(s.forcedRelease)
+    }
+
+    @Test func maxDurationUsesCurrentPowerSource() {
+        let ac = Environment(batteryPercent: 80, onAC: true, thermal: .nominal, bootTime: env.bootTime)
+        var s = acq(start, env: ac)
+        var t: TimeInterval = 600
+        while t <= 10200 {
+            s = run(s, .renew(session: "a", agent: "claude", tool: nil), at: t, env: ac)
+            t += 600
+        }
+        #expect(s.leases["a"] != nil)
+        s = run(s, .enforce, at: 10800, env: env)
+        #expect(s.leases.isEmpty)
+        #expect(s.lastRelease?.reason == .maxDuration)
+    }
+
+    @Test func batteryBelowFloorReleases() {
+        let s = acq(start)
+        let low = Environment(batteryPercent: 9, onAC: false, thermal: .nominal, bootTime: env.bootTime)
+        let ok = Environment(batteryPercent: 10, onAC: false, thermal: .nominal, bootTime: env.bootTime)
+        #expect(run(s, .enforce, at: 1, env: ok).leases["a"] != nil)
+        let r = run(s, .enforce, at: 1, env: low)
+        #expect(r.leases.isEmpty)
+        #expect(r.lastRelease?.reason == .batteryLow)
+    }
+
+    @Test func batteryFloorIgnoredOnAC() {
+        let e = Environment(batteryPercent: 5, onAC: true, thermal: .nominal, bootTime: env.bootTime)
+        #expect(acq(start, env: e).leases["a"] != nil)
+    }
+
+    @Test func nilBatteryTreatedAsNoFloor() {
+        let e = Environment(batteryPercent: nil, onAC: false, thermal: .nominal, bootTime: env.bootTime)
+        #expect(acq(start, env: e).leases["a"] != nil)
+    }
+
+    @Test func thermalSeriousKeeps_criticalReleases() {
+        let s = acq(start)
+        let serious = Environment(batteryPercent: 80, onAC: false, thermal: .serious, bootTime: env.bootTime)
+        let crit = Environment(batteryPercent: 80, onAC: false, thermal: .critical, bootTime: env.bootTime)
+        #expect(run(s, .enforce, at: 1, env: serious).leases["a"] != nil)
+        let r = run(s, .enforce, at: 1, env: crit)
+        #expect(r.leases.isEmpty)
+        #expect(r.lastRelease?.reason == .thermalCritical)
+    }
+
+    @Test func forcedReleaseBlocksRenewButNotAcquire() {
+        var s = acq(start)
+        var t: TimeInterval = 600
+        while t <= 6600 {
+            s = run(s, .renew(session: "a", agent: "claude", tool: nil), at: t)
+            t += 600
+        }
+        s = run(s, .enforce, at: 7200)
+        #expect(s.forcedRelease)
+        s = run(s, .renew(session: "a", agent: "claude", tool: nil), at: 7201)
+        #expect(s.leases.isEmpty)
+        s = acq(s, at: 7202)
+        #expect(s.leases["a"] != nil)
+        #expect(!s.forcedRelease)
+    }
+
+    @Test func acquireRejectedWhenBlocked() {
+        let low = Environment(batteryPercent: 5, onAC: false, thermal: .nominal, bootTime: env.bootTime)
+        let crit = Environment(batteryPercent: 80, onAC: false, thermal: .critical, bootTime: env.bootTime)
+        #expect(acq(start, env: low).leases.isEmpty)
+        #expect(acq(start, env: crit).leases.isEmpty)
+        let paused = run(start, .pause)
+        #expect(acq(paused).leases.isEmpty)
+    }
+
+    @Test func releaseAllIsManualAndForced() {
+        let s = run(acq(start), .releaseAll, at: 1)
+        #expect(s.leases.isEmpty)
+        #expect(s.lastRelease?.reason == .manual)
+        #expect(s.forcedRelease)
+    }
+
+    @Test func pauseThenResume() {
+        var s = run(acq(start), .pause, at: 1)
+        #expect(s.leases.isEmpty)
+        #expect(s.lastRelease?.reason == .paused)
+        s = acq(s, at: 2)
+        #expect(s.leases.isEmpty)
+        s = run(s, .resume, at: 3)
+        s = acq(s, at: 4)
+        #expect(s.leases["a"] != nil)
+    }
+
+    @Test func rebootClearsLeases() {
+        let s = acq(start)
+        let newBoot = Environment(batteryPercent: 80, onAC: false, thermal: .nominal, bootTime: t0 + 30)
+        let r = run(s, .enforce, at: 60, env: newBoot)
+        #expect(r.leases.isEmpty)
+        #expect(r.lastRelease?.reason == .reboot)
+        #expect(r.bootTime == newBoot.bootTime)
+    }
+}

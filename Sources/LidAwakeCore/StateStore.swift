@@ -17,12 +17,15 @@ public struct StateStore: Sendable {
     public func update<T>(_ body: (inout State) throws -> T) throws -> T {
         try FileManager.default.createDirectory(at: paths.base, withIntermediateDirectories: true)
 
-        let fd = open(paths.lock.path, O_CREAT | O_RDWR, 0o644)
+        let fd = open(paths.lock.path, O_CREAT | O_RDWR | O_CLOEXEC, 0o644)
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         defer { close(fd) }
-        while flock(fd, LOCK_EX) != 0 {
+        let deadline = Date().addingTimeInterval(2)
+        while flock(fd, LOCK_EX | LOCK_NB) != 0 {
             if errno == EINTR { continue }
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            guard errno == EWOULDBLOCK else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            if Date() >= deadline { throw POSIXError(.ETIMEDOUT) }
+            usleep(5_000)
         }
         defer { flock(fd, LOCK_UN) }
 

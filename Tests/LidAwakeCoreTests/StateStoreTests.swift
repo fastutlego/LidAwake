@@ -43,4 +43,16 @@ import Foundation
         }
         #expect(store.read().leases.count == 200)
     }
+
+    @Test func lockTimeoutThrows() throws {
+        let (store, paths) = try makeStore()
+        try FileManager.default.createDirectory(at: paths.base, withIntermediateDirectories: true)
+        let fd = open(paths.lock.path, O_CREAT | O_RDWR, 0o644)
+        #expect(fd >= 0)
+        defer { close(fd) }
+        #expect(flock(fd, LOCK_EX | LOCK_NB) == 0)
+        let start = Date()
+        #expect(throws: (any Error).self) { try store.update { $0.paused = true } }
+        #expect(Date().timeIntervalSince(start) < 2.5)
+    }
 }

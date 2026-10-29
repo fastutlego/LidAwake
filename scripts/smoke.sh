@@ -1,0 +1,37 @@
+#!/bin/bash
+# End-to-end smoke test against a fake power backend and a throwaway state dir.
+set -u
+cd "$(dirname "$0")/.."
+fail() { echo "SMOKE FAIL: $*" >&2; exit 1; }
+
+swift build -c release >/dev/null 2>&1 || fail "build"
+BIN="$(swift build -c release --show-bin-path)/lidawake"
+export LIDAWAKE_HOME="$(mktemp -d)"
+export LIDAWAKE_POWER=fake
+LOG="$LIDAWAKE_HOME/power.log"
+
+out=$(echo '{"session_id":"s1","hook_event_name":"UserPromptSubmit"}' | "$BIN" hook); rc=$?
+[ $rc -eq 0 ] || fail "(a) exit $rc"
+[ -z "$out" ] || fail "(a) stdout not empty"
+grep -qx 'disablesleep 1' "$LOG" || fail "(a) no disablesleep 1"
+
+out=$(echo 'garbage' | "$BIN" hook); rc=$?
+[ $rc -eq 0 ] || fail "(b) exit $rc"
+[ -z "$out" ] || fail "(b) stdout not empty"
+
+echo '{"session_id":"s1","hook_event_name":"SessionEnd"}' | "$BIN" hook
+[ "$(grep -v sleepnow "$LOG" | tail -1)" = "disablesleep 0" ] || fail "(c) last power line: $(tail -1 "$LOG")"
+
+"$BIN" status --json | jq -e '.leases == {}' >/dev/null || fail "(d) leases not empty"
+
+start=$(python3 -c 'import time;print(time.time())')
+for _ in $(seq 20); do
+  echo '{"session_id":"s2","hook_event_name":"PreToolUse","tool_use_id":"t"}' | "$BIN" hook
+done
+end=$(python3 -c 'import time;print(time.time())')
+avg=$(python3 -c "print(($end-$start)/20)")
+python3 -c "import sys;sys.exit(0 if $avg < 0.1 else 1)" || fail "(e) avg ${avg}s >= 0.1s"
+echo "avg hook time: ${avg}s"
+
+rm -rf "$LIDAWAKE_HOME"
+echo "SMOKE OK"

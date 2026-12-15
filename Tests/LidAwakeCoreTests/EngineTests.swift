@@ -8,12 +8,15 @@ final class FakeProbe: SystemProbe, @unchecked Sendable {
                                    bootTime: Date(timeIntervalSince1970: 1_000_000))
     private var _sleepDisabled: Bool?
     private var _lidClosed = false
+    private var _activeLocalAI = Set<String>()
     var env: Environment { get { lock.withLock { _env } } set { lock.withLock { _env = newValue } } }
     var sleepDisabledValue: Bool? { get { lock.withLock { _sleepDisabled } } set { lock.withLock { _sleepDisabled = newValue } } }
     var lidClosedValue: Bool { get { lock.withLock { _lidClosed } } set { lock.withLock { _lidClosed = newValue } } }
+    var activeLocalAIValue: Set<String> { get { lock.withLock { _activeLocalAI } } set { lock.withLock { _activeLocalAI = newValue } } }
     func environment() -> Environment { env }
     func sleepDisabled() -> Bool? { sleepDisabledValue }
     func lidClosed() -> Bool { lidClosedValue }
+    func activeLocalAI() -> Set<String> { activeLocalAIValue }
 }
 
 final class RecordingPower: PowerControl, @unchecked Sendable {
@@ -109,5 +112,26 @@ final class Clock: @unchecked Sendable {
         probe.sleepDisabledValue = true
         e.run(.enforce)
         #expect(power.calls == ["set(false)"])
+    }
+
+    @Test func enforceEngagesAndReleasesLocalAI() {
+        let (e, probe, power, clock, _) = make()
+        probe.activeLocalAIValue = ["local-ai:comfyui"]
+        let s1 = e.run(.enforce)
+        #expect(s1.engaged)
+        #expect(s1.leases["local-ai:comfyui"]?.agent == "local-ai")
+        #expect(power.calls == ["set(true)"])
+
+        probe.activeLocalAIValue = []
+        clock.now = t0.addingTimeInterval(20)
+        let s2 = e.run(.enforce)
+        #expect(s2.engaged)
+        #expect(s2.leases["local-ai:comfyui"]?.graceSince == t0.addingTimeInterval(20))
+
+        clock.now = t0.addingTimeInterval(320)
+        let s3 = e.run(.enforce)
+        #expect(!s3.engaged)
+        #expect(s3.leases.isEmpty)
+        #expect(power.calls == ["set(true)", "set(false)"])
     }
 }

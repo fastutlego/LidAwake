@@ -7,8 +7,12 @@ public enum InstallFiles {
         "PermissionRequest", "Notification",
     ]
     static let matcherEvents: Set<String> = ["PreToolUse", "PostToolUse", "PostToolUseFailure"]
+    public static let watchdogInterval = 20
     static let watchdogLabel = "com.fastutle.lidawake.watchdog"
     static let bootResetLabel = "com.fastutle.lidawake.bootreset"
+    public static let antigravityHookKey = "lidawake"
+    public static let antigravityFlatEvents = ["PreInvocation", "PostInvocation", "Stop"]
+    public static let antigravityMatcherEvents = ["PreToolUse", "PostToolUse"]
 
     public static func sudoers(user: String) -> String {
         "# Managed by LidAwake. Do not edit.\n"
@@ -35,7 +39,7 @@ public enum InstallFiles {
                 <string>enforce</string>
             </array>
             <key>StartInterval</key>
-            <integer>60</integer>
+            <integer>\(watchdogInterval)</integer>
             <key>RunAtLoad</key>
             <true/>
         </dict>
@@ -78,9 +82,13 @@ public enum InstallFiles {
         "'" + cliPath.replacingOccurrences(of: "'", with: "'\\''") + "' hook"
     }
 
+    static func antigravityHookCommand(cliPath: String) -> String {
+        hookCommand(cliPath: cliPath) + " --agent antigravity"
+    }
+
     static func isLidAwakeHook(_ h: [String: Any]) -> Bool {
         guard let c = h["command"] as? String else { return false }
-        return c.hasSuffix(" hook") && c.lowercased().contains("lidawake")
+        return (c.hasSuffix(" hook") || c.contains(" hook ")) && c.lowercased().contains("lidawake")
     }
 
     public static func mergeHooks(into settings: [String: Any], cliPath: String) -> [String: Any] {
@@ -121,6 +129,30 @@ public enum InstallFiles {
         if hooks.isEmpty { out.removeValue(forKey: "hooks") } else { out["hooks"] = hooks }
         return out
     }
+
+    public static func mergeAntigravityHooks(into config: [String: Any], cliPath: String) -> [String: Any] {
+        var out = config
+        let handler: [String: Any] = [
+            "type": "command",
+            "command": antigravityHookCommand(cliPath: cliPath),
+            "timeout": 5,
+        ]
+        var entry: [String: Any] = [:]
+        for event in antigravityFlatEvents {
+            entry[event] = [handler]
+        }
+        for event in antigravityMatcherEvents {
+            entry[event] = [["matcher": "*", "hooks": [handler]] as [String: Any]]
+        }
+        out[antigravityHookKey] = entry
+        return out
+    }
+
+    public static func removeAntigravityHooks(from config: [String: Any]) -> [String: Any] {
+        var out = config
+        out.removeValue(forKey: antigravityHookKey)
+        return out
+    }
 }
 
 public struct InstallError: Error, CustomStringConvertible {
@@ -146,6 +178,8 @@ public struct Installer {
         home.appendingPathComponent("Library/LaunchAgents/\(InstallFiles.watchdogLabel).plist")
     }
     private var settingsURL: URL { home.appendingPathComponent(".claude/settings.json") }
+    private var antigravityHooksURL: URL { home.appendingPathComponent(".gemini/config/hooks.json") }
+    private var orcaClaudeProfilesURL: URL { home.appendingPathComponent("Library/Application Support/orca/claude-profiles") }
     private var guiDomain: String { "gui/\(getuid())" }
 
     // MARK: process helpers
@@ -216,42 +250,84 @@ public struct Installer {
         fflush(stdout)
     }
 
-    // MARK: settings.json
+    // MARK: JSON configs
 
-    private func readSettings() throws -> [String: Any] {
-        guard FileManager.default.fileExists(atPath: settingsURL.path) else { return [:] }
+    private func readJSON(at url: URL) throws -> [String: Any] {
+        guard FileManager.default.fileExists(atPath: url.path) else { return [:] }
         let data: Data
-        do { data = try Data(contentsOf: settingsURL) } catch {
-            throw InstallError("cannot read \(settingsURL.path): \(error)")
+        do { data = try Data(contentsOf: url) } catch {
+            throw InstallError("cannot read \(url.path): \(error)")
         }
         if data.allSatisfy({ $0 == 0x20 || $0 == 0x0A || $0 == 0x0D || $0 == 0x09 }) { return [:] }
         do {
             guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                throw InstallError("\(settingsURL.path) is not a JSON object")
+                throw InstallError("\(url.path) is not a JSON object")
             }
             return obj
         } catch let e as InstallError {
             throw e
         } catch {
-            throw InstallError("\(settingsURL.path) is not valid JSON: \(error.localizedDescription)")
+            throw InstallError("\(url.path) is not valid JSON: \(error.localizedDescription)")
         }
     }
 
-    private func backupSettings() throws {
-        guard FileManager.default.fileExists(atPath: settingsURL.path) else { return }
+    private func backup(at url: URL) throws {
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyyMMdd-HHmmss"
-        let backup = settingsURL.deletingLastPathComponent()
-            .appendingPathComponent("settings.json.lidawake-backup-\(f.string(from: Date()))")
-        try FileManager.default.copyItem(at: settingsURL, to: backup)
+        let backupURL = url.deletingLastPathComponent()
+            .appendingPathComponent("\(url.lastPathComponent).lidawake-backup-\(f.string(from: Date()))")
+        guard !FileManager.default.fileExists(atPath: backupURL.path) else { return }
+        try FileManager.default.copyItem(at: url, to: backupURL)
     }
 
-    private func writeSettings(_ s: [String: Any]) throws {
+    private func writeJSON(_ s: [String: Any], to url: URL) throws {
         try FileManager.default.createDirectory(
-            at: settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let data = try JSONSerialization.data(withJSONObject: s, options: [.prettyPrinted, .withoutEscapingSlashes])
-        try data.write(to: settingsURL, options: .atomic)
+        try data.write(to: url, options: .atomic)
+    }
+
+    private func orcaProfileSettingsURLs() -> [URL] {
+        guard let entries = try? FileManager.default.contentsOfDirectory(
+            at: orcaClaudeProfilesURL, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
+        ) else { return [] }
+        return entries
+            .map { $0.appendingPathComponent("home/settings.json") }
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    private func isSudoersUpToDate() -> Bool {
+        var st = stat()
+        guard stat(sudoersDest, &st) == 0,
+              st.st_uid == 0,
+              st.st_gid == 0,
+              (st.st_mode & 0o7777) == 0o0440,
+              Int(st.st_size) == InstallFiles.sudoers(user: user).utf8.count else {
+            return false
+        }
+        guard let r = runProcess("/usr/bin/sudo", ["-n", "-k", "-l"]), r.status == 0 else {
+            return false
+        }
+        let normalized = r.stdout.components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }.joined(separator: " ")
+        return normalized.contains("NOPASSWD:")
+            && normalized.contains("/usr/bin/pmset -a disablesleep 0")
+            && normalized.contains("/usr/bin/pmset -a disablesleep 1")
+    }
+
+    private func isBootResetUpToDate() -> Bool {
+        var st = stat()
+        guard stat(daemonPath, &st) == 0,
+              st.st_uid == 0,
+              st.st_gid == 0,
+              (st.st_mode & 0o7777) == 0o0644,
+              let current = try? String(contentsOfFile: daemonPath, encoding: .utf8),
+              current == InstallFiles.bootResetPlist() else {
+            return false
+        }
+        return runProcess("/bin/launchctl", ["print", "system/\(InstallFiles.bootResetLabel)"])?.status == 0
     }
 
     // MARK: install / uninstall
@@ -262,26 +338,31 @@ public struct Installer {
         guard FileManager.default.isExecutableFile(atPath: cliPath) else {
             throw InstallError("\(cliPath) is not an existing executable file")
         }
-        step(1, total, "Checking SleepDisabled and settings.json…")
-        let settings = try readSettings()
+        step(1, total, "Checking SleepDisabled and hook configs…")
+        let settings = try readJSON(at: settingsURL)
+        let agyHooks = try readJSON(at: antigravityHooksURL)
         if let r = runProcess("/usr/bin/pmset", ["-g"]), PmsetParser.sleepDisabled(fromPmsetG: r.stdout) {
             throw InstallError("SleepDisabled is already 1 — run 'lidawake release --all', then 'sudo pmset -a disablesleep 0', and retry")
         }
 
         step(2, total, "Installing sudoers rule (password may be requested)…")
-        let sudoersTmp = try tempFile(InstallFiles.sudoers(user: user))
-        defer { try? FileManager.default.removeItem(at: sudoersTmp) }
-        try mustRun("/usr/bin/sudo", ["/usr/sbin/visudo", "-cf", sudoersTmp.path])
-        try mustRun("/usr/bin/sudo", ["/usr/bin/install", "-o", "root", "-g", "wheel", "-m", "0440",
-                                      sudoersTmp.path, sudoersDest])
+        if !isSudoersUpToDate() {
+            let sudoersTmp = try tempFile(InstallFiles.sudoers(user: user))
+            defer { try? FileManager.default.removeItem(at: sudoersTmp) }
+            try mustRun("/usr/bin/sudo", ["/usr/sbin/visudo", "-cf", sudoersTmp.path])
+            try mustRun("/usr/bin/sudo", ["/usr/bin/install", "-o", "root", "-g", "wheel", "-m", "0440",
+                                          sudoersTmp.path, sudoersDest])
+        }
 
         step(3, total, "Installing boot-reset daemon…")
-        let daemonTmp = try tempFile(InstallFiles.bootResetPlist())
-        defer { try? FileManager.default.removeItem(at: daemonTmp) }
-        try mustRun("/usr/bin/sudo", ["/usr/bin/install", "-o", "root", "-g", "wheel", "-m", "0644",
-                                      daemonTmp.path, daemonPath])
-        _ = try runInteractive("/usr/bin/sudo", ["/bin/launchctl", "bootout", "system/\(InstallFiles.bootResetLabel)"])
-        try bootstrapWithRetry("/usr/bin/sudo", ["/bin/launchctl", "bootstrap", "system", daemonPath])
+        if !isBootResetUpToDate() {
+            let daemonTmp = try tempFile(InstallFiles.bootResetPlist())
+            defer { try? FileManager.default.removeItem(at: daemonTmp) }
+            try mustRun("/usr/bin/sudo", ["/usr/bin/install", "-o", "root", "-g", "wheel", "-m", "0644",
+                                          daemonTmp.path, daemonPath])
+            _ = try runInteractive("/usr/bin/sudo", ["/bin/launchctl", "bootout", "system/\(InstallFiles.bootResetLabel)"])
+            try bootstrapWithRetry("/usr/bin/sudo", ["/bin/launchctl", "bootstrap", "system", daemonPath])
+        }
 
         step(4, total, "Installing watchdog agent…")
         try FileManager.default.createDirectory(
@@ -290,9 +371,20 @@ public struct Installer {
         _ = try runInteractive("/bin/launchctl", ["bootout", "\(guiDomain)/\(InstallFiles.watchdogLabel)"])
         try bootstrapWithRetry("/bin/launchctl", ["bootstrap", guiDomain, agentURL.path])
 
-        step(5, total, "Merging Claude Code hooks into \(settingsURL.path)…")
-        try backupSettings()
-        try writeSettings(InstallFiles.mergeHooks(into: settings, cliPath: cliPath))
+        step(5, total, "Merging Claude Code and Antigravity hooks…")
+        try backup(at: settingsURL)
+        try writeJSON(InstallFiles.mergeHooks(into: settings, cliPath: cliPath), to: settingsURL)
+        for profileURL in orcaProfileSettingsURLs() {
+            do {
+                let profileSettings = try readJSON(at: profileURL)
+                try backup(at: profileURL)
+                try writeJSON(InstallFiles.mergeHooks(into: profileSettings, cliPath: cliPath), to: profileURL)
+            } catch {
+                FileHandle.standardError.write(Data("warning: skipping \(profileURL.path): \(error)\n".utf8))
+            }
+        }
+        try backup(at: antigravityHooksURL)
+        try writeJSON(InstallFiles.mergeAntigravityHooks(into: agyHooks, cliPath: cliPath), to: antigravityHooksURL)
 
         step(6, total, "Verifying passwordless pmset…")
         let s = try runInteractive("/usr/bin/sudo", ["-n", "-k", "/usr/bin/pmset", "-a", "disablesleep", "0"])
@@ -306,18 +398,32 @@ public struct Installer {
         step(1, total, "Releasing all leases…")
         Engine.live().run(.releaseAll)
 
-        step(2, total, "Removing Claude Code hooks…")
+        step(2, total, "Removing Claude Code and Antigravity hooks…")
+        for url in [settingsURL] + orcaProfileSettingsURLs() {
+            do {
+                if FileManager.default.fileExists(atPath: url.path) {
+                    let settings = try readJSON(at: url)
+                    let cleaned = InstallFiles.removeHooks(from: settings)
+                    if !NSDictionary(dictionary: cleaned).isEqual(to: settings) {
+                        try backup(at: url)
+                        try writeJSON(cleaned, to: url)
+                    }
+                }
+            } catch {
+                FileHandle.standardError.write(Data("warning: skipping hook removal at \(url.path): \(error)\n".utf8))
+            }
+        }
         do {
-            if FileManager.default.fileExists(atPath: settingsURL.path) {
-                let settings = try readSettings()
-                let cleaned = InstallFiles.removeHooks(from: settings)
-                if !NSDictionary(dictionary: cleaned).isEqual(to: settings) {
-                    try backupSettings()
-                    try writeSettings(cleaned)
+            if FileManager.default.fileExists(atPath: antigravityHooksURL.path) {
+                let agyHooks = try readJSON(at: antigravityHooksURL)
+                let cleaned = InstallFiles.removeAntigravityHooks(from: agyHooks)
+                if !NSDictionary(dictionary: cleaned).isEqual(to: agyHooks) {
+                    try backup(at: antigravityHooksURL)
+                    try writeJSON(cleaned, to: antigravityHooksURL)
                 }
             }
         } catch {
-            FileHandle.standardError.write(Data("warning: skipping hook removal: \(error)\n".utf8))
+            FileHandle.standardError.write(Data("warning: skipping Antigravity hook removal: \(error)\n".utf8))
         }
 
         step(3, total, "Removing watchdog agent…")

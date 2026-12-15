@@ -1,6 +1,6 @@
 # LidAwake
 
-Claude Code가 일하는 동안에만 덮개를 닫은 MacBook을 깨워 두고, 작업이 끝나면 반드시 다시 잠들게 하는 개인용 도구입니다. 메뉴바 앱과 `lidawake` CLI로 이루어져 있습니다.
+Claude Code, Antigravity, 로컬 AI가 일하는 동안에만 덮개를 닫은 MacBook을 깨워 두고, 작업이 끝나면 반드시 다시 잠들게 하는 개인용 도구입니다. 메뉴바 앱과 `lidawake` CLI로 이루어져 있습니다.
 
 ## 설치
 
@@ -8,7 +8,7 @@ Claude Code가 일하는 동안에만 덮개를 닫은 MacBook을 깨워 두고,
 bash scripts/install.sh
 ```
 
-앱을 빌드해 `~/Applications/LidAwake.app`에 두고, CLI를 `~/.local/bin/lidawake`에 복사한 뒤 `lidawake install`을 실행합니다. 이 단계에서 sudoers 파일과 부팅 초기화 데몬을 등록하느라 관리자 비밀번호를 물으므로, 터미널에서 직접 실행하세요. `~/.claude/settings.json`에는 기존 훅을 지우지 않고 병합하며, 바꾸기 전에 백업을 만듭니다.
+앱을 빌드해 `~/Applications/LidAwake.app`에 두고, CLI를 `~/.local/bin/lidawake`에 복사한 뒤 `lidawake install`을 실행합니다. 이 단계에서 sudoers 파일과 부팅 초기화 데몬을 등록하느라 관리자 비밀번호를 물으므로, 터미널에서 직접 실행하세요(이미 등록되어 있으면 다시 묻지 않습니다). Claude Code 훅(`~/.claude/settings.json` 및 Orca 프로필)과 Antigravity 훅(`~/.gemini/config/hooks.json`)에는 기존 훅을 지우지 않고 병합하며, 바꾸기 전에 백업을 만듭니다.
 
 ## 제거
 
@@ -20,8 +20,10 @@ bash scripts/install.sh
 
 ## 동작 원리
 
-- Claude Code 훅이 `lidawake acquire / renew / release`를 부르면 세션별 잠금이 생기고 지워집니다. 첫 잠금에서 `sudo pmset -a disablesleep 1`을 켜고, 마지막 잠금이 사라지면 0으로 되돌립니다.
-- launchd 감시 프로세스가 60초마다 `lidawake enforce`를 실행해 해제 조건을 확인합니다. 메뉴바 앱이 꺼져 있어도 정책은 지켜집니다.
+- Claude Code 훅(`~/.claude/settings.json`)과 Antigravity 훅(`~/.gemini/config/hooks.json`)이 `lidawake hook`을 부르면 세션별 잠금이 생기고 지워집니다. 로컬 엔드포인트(`ai code` 등)에 붙은 세션은 `local-ai`로 구분해 표시합니다.
+- 첫 잠금에서 `sudo pmset -a disablesleep 1`을 켜고, 마지막 잠금이 사라지면 0으로 되돌립니다.
+- launchd 감시 프로세스가 20초마다 `lidawake enforce`를 실행해 해제 조건을 확인하고, 별도 훅이 없는 로컬 AI 작업(ComfyUI 큐, `llama-server` 활성 슬롯, `ollama`, LM Studio 백엔드, `mlx-lm`/`mlx-audio`, ACE-Step, `hf`/`lms`/`ollama pull`)을 자동 감지합니다. 대기 상태인 서버나 앱은 잠금을 잡지 않습니다.
+- 일회성 로컬 AI 명령을 바로 감싸려면 `lidawake run [--agent <이름>] [--] <명령> [인자...]`를 씁니다.
 - 부팅 때 root 데몬이 `disablesleep 0`을 한 번 실행합니다. 잠긴 채 재시작해도 로그인 화면에서 풀립니다.
 - 메뉴바 앱은 상태 파일을 3초마다 읽어 보여 주고, "지금 모두 해제"와 "일시 중지/재개"만 호출합니다. 판단은 하지 않습니다. 처음 실행할 때 로그인 시 자동 실행을 켜며, 메뉴에서 끌 수 있습니다.
 

@@ -36,6 +36,8 @@ public struct Engine: Sendable {
     @discardableResult
     public func run(_ cmd: Command) -> State {
         let env = probe.environment()
+        let activeLocal: Set<String>
+        if case .enforce = cmd { activeLocal = probe.activeLocalAI() } else { activeLocal = [] }
         let summary = "battery=\(env.batteryPercent.map { "\($0)%" } ?? "n/a") ac=\(env.onAC) thermal=\(env.thermal)"
         do {
             let outcome: Outcome = try store.update { s in
@@ -43,7 +45,7 @@ public struct Engine: Sendable {
                 let t = now()
                 let storedEngaged = s.engaged
 
-                var n = Policy.reduce(s, cmd, env: env, config: config, now: t)
+                var n = Policy.reduce(s, cmd, env: env, activeLocalAI: activeLocal, config: config, now: t)
                 let desired = !n.leases.isEmpty
                 let actual: Bool
                 if case .enforce = cmd { actual = probe.sleepDisabled() ?? n.engaged } else { actual = n.engaged }

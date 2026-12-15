@@ -25,6 +25,26 @@ out=$(echo '{"session_id":"s1","hook_event_name":"SessionEnd"}' | "$BIN" hook); 
 [ -z "$out" ] || fail "(c) stdout not empty"
 [ "$(grep -v sleepnow "$LOG" | tail -1)" = "disablesleep 0" ] || fail "(c) last power line: $(tail -1 "$LOG")"
 
+out=$(echo '{"conversationId":"c1","hookEventName":"PreInvocation","invocationNum":0}' | "$BIN" hook --agent antigravity); rc=$?
+[ $rc -eq 0 ] || fail "(agy-pre) exit $rc"
+[ "$out" = "{}" ] || fail "(agy-pre) stdout: $out"
+[ "$(grep -v sleepnow "$LOG" | tail -1)" = "disablesleep 1" ] || fail "(agy-pre) no disablesleep 1"
+
+out=$(echo '{"conversationId":"c1","hookEventName":"PreToolUse","toolCall":{"id":"t1"}}' | "$BIN" hook --agent antigravity); rc=$?
+[ $rc -eq 0 ] || fail "(agy-pretool) exit $rc"
+[ -z "$out" ] || fail "(agy-pretool) stdout not empty: $out"
+
+out=$(echo '{"conversationId":"c1","hookEventName":"Stop","fullyIdle":true}' | "$BIN" hook --agent antigravity); rc=$?
+[ $rc -eq 0 ] || fail "(agy-stop) exit $rc"
+[ "$out" = '{"decision":""}' ] || fail "(agy-stop) stdout: $out"
+
+"$BIN" release --all
+[ "$(grep -v sleepnow "$LOG" | tail -1)" = "disablesleep 0" ] || fail "(agy-release) last power line: $(tail -1 "$LOG")"
+
+"$BIN" run -- /usr/bin/true; rc=$?
+[ $rc -eq 0 ] || fail "(run) exit $rc"
+[ "$(grep -v sleepnow "$LOG" | tail -1)" = "disablesleep 0" ] || fail "(run) last power line: $(tail -1 "$LOG")"
+
 for sub in hook release; do
   out=$("$BIN" $sub <&- 2>&1); rc=$?
   [ $rc -eq 0 ] || fail "closed stdin: $sub exit $rc"

@@ -3,7 +3,7 @@ import IOKit.ps
 
 // MARK: - Subprocess helper
 
-private final class DataBox: @unchecked Sendable {
+final class DataBox: @unchecked Sendable {
     private let lock = NSLock()
     private var data = Data()
     func set(_ d: Data) { lock.lock(); data = d; lock.unlock() }
@@ -67,10 +67,17 @@ public protocol SystemProbe: Sendable {
     func environment() -> Environment
     func sleepDisabled() -> Bool?
     func lidClosed() -> Bool
+    func activeLocalAI() -> Set<String>
+}
+
+public extension SystemProbe {
+    func activeLocalAI() -> Set<String> { [] }
 }
 
 public struct MacProbe: SystemProbe {
     public init() {}
+
+    public func activeLocalAI() -> Set<String> { LocalAIProbe.detectActive() }
 
     public func environment() -> Environment {
         let (pct, onAC) = Self.battery()

@@ -32,7 +32,14 @@ public enum Command: Equatable, Sendable {
 /// Pure release policy. No I/O, no `Date()`: `now` is the only clock.
 /// Does not touch `engaged` or `lastError`; the Engine owns those.
 public enum Policy {
-    public static func reduce(_ s: State, _ c: Command, env: Environment, config: Config, now: Date) -> State {
+    public static func reduce(
+        _ s: State,
+        _ c: Command,
+        env: Environment,
+        activeLocalAI: Set<String> = [],
+        config: Config,
+        now: Date
+    ) -> State {
         var s = s
         var removalReason: ReleaseReason?
 
@@ -47,6 +54,8 @@ public enum Policy {
             if !s.leases.isEmpty { s.lastRelease = ReleaseRecord(reason: .reboot, at: now) }
             clearAll(.reboot)
             s.awakeSince = nil
+            s.onBatterySince = nil
+            s.seenLocalAI = nil
             s.forcedRelease = false
         }
         s.bootTime = env.bootTime
@@ -103,7 +112,36 @@ public enum Policy {
         case .resume:
             s.paused = false
         case .enforce:
-            break
+            let prev = Set(s.seenLocalAI ?? [])
+            for id in activeLocalAI.sorted() {
+                if !prev.contains(id) {
+                    if !blocked {
+                        s.forcedRelease = false
+                        var lease = s.leases[id]
+                            ?? Lease(session: id, agent: "local-ai", startedAt: now, lastSeen: now)
+                        lease.lastSeen = now
+                        lease.graceSince = nil
+                        lease.runningTools["job"] = now
+                        s.leases[id] = lease
+                    }
+                } else if var lease = s.leases[id] {
+                    lease.lastSeen = now
+                    lease.graceSince = nil
+                    lease.runningTools["job"] = now
+                    s.leases[id] = lease
+                } else if !(blocked || s.forcedRelease) {
+                    s.leases[id] = Lease(session: id, agent: "local-ai", startedAt: now,
+                                         lastSeen: now, runningTools: ["job": now])
+                }
+            }
+            for id in prev.subtracting(activeLocalAI) {
+                if var lease = s.leases[id], lease.graceSince == nil {
+                    lease.graceSince = now
+                    lease.runningTools.removeAll()
+                    s.leases[id] = lease
+                }
+            }
+            s.seenLocalAI = activeLocalAI.isEmpty ? nil : activeLocalAI.sorted()
         }
 
         // 3. Evaluate.

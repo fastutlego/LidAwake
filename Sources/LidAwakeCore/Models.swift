@@ -83,6 +83,8 @@ public struct State: Codable, Equatable, Sendable {
     public var awakeSince: Date?
     /// Start of the current continuous stretch on battery while awake (nil on AC or when idle).
     public var onBatterySince: Date?
+    /// Sorted Local AI job IDs observed active on the previous enforce probe (nil when empty).
+    public var seenLocalAI: [String]?
     public var forcedRelease = false
     public var paused = false
     public var bootTime: Date?

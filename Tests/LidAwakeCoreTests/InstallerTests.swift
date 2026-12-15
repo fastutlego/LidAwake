@@ -50,7 +50,8 @@ import Foundation
             format: nil) as? [String: Any])
         #expect(w["Label"] as? String == "com.fastutle.lidawake.watchdog")
         #expect(w["ProgramArguments"] as? [String] == ["/opt/bin/lidawake", "enforce"])
-        #expect(w["StartInterval"] as? Int == 60)
+        #expect(w["StartInterval"] as? Int == InstallFiles.watchdogInterval)
+        #expect(w["StartInterval"] as? Int == 20)
         #expect(w["RunAtLoad"] as? Bool == true)
 
         let b = try #require(try PropertyListSerialization.propertyList(
@@ -118,5 +119,50 @@ import Foundation
             #expect(NSDictionary(dictionary: InstallFiles.removeHooks(from: m)).isEqual(to: [:]))
         }
         #expect(InstallFiles.hookCommand(cliPath: "/a'b/lidawake") == "'/a'\\''b/lidawake' hook")
+        #expect(InstallFiles.isLidAwakeHook(["command": "'/opt/bin/lidawake' hook --agent antigravity"]))
+    }
+
+    private func agyOriginal() -> [String: Any] {
+        [
+            "orca-status": [
+                "PreInvocation": [["type": "command", "command": "orca.sh"]],
+            ],
+            "fastutle-pipeline": [
+                "Stop": [["type": "command", "command": "pipeline.py"]],
+            ],
+        ]
+    }
+
+    @Test func mergeAntigravityHooksPreservesExistingAndIsIdempotent() {
+        let m1 = InstallFiles.mergeAntigravityHooks(into: agyOriginal(), cliPath: "/opt/bin/lidawake")
+        let m2 = InstallFiles.mergeAntigravityHooks(into: m1, cliPath: "/opt/bin/lidawake")
+        #expect(NSDictionary(dictionary: m1).isEqual(to: m2))
+        #expect(m1["orca-status"] != nil)
+        #expect(m1["fastutle-pipeline"] != nil)
+
+        let entry = m1[InstallFiles.antigravityHookKey] as? [String: Any]
+        #expect(entry != nil)
+        let expectedCmd = "'/opt/bin/lidawake' hook --agent antigravity"
+        for ev in InstallFiles.antigravityFlatEvents {
+            let handlers = entry?[ev] as? [[String: Any]]
+            #expect(handlers?.count == 1)
+            #expect(handlers?.first?["command"] as? String == expectedCmd)
+            #expect(handlers?.first?["timeout"] as? Int == 5)
+        }
+        for ev in InstallFiles.antigravityMatcherEvents {
+            let groups = entry?[ev] as? [[String: Any]]
+            #expect(groups?.count == 1)
+            #expect(groups?.first?["matcher"] as? String == "*")
+            let handlers = groups?.first?["hooks"] as? [[String: Any]]
+            #expect(handlers?.first?["command"] as? String == expectedCmd)
+        }
+    }
+
+    @Test func removeAntigravityHooksRestoresOriginal() {
+        for orig in [agyOriginal(), [:]] as [[String: Any]] {
+            let merged = InstallFiles.mergeAntigravityHooks(into: orig, cliPath: "/Users/o'brien/lidawake")
+            let removed = InstallFiles.removeAntigravityHooks(from: merged)
+            #expect(NSDictionary(dictionary: removed).isEqual(to: orig))
+        }
     }
 }

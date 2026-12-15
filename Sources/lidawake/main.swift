@@ -70,9 +70,19 @@ case "install", "uninstall":
     }
 case "hook":
     let data = readStdin()
-    if let cmd = HookMapper.command(from: data, agent: value("--agent") ?? "claude") {
+    let result = HookMapper.evaluate(stdin: data, agent: value("--agent"))
+    if let cmd = result.command {
         Engine.live().run(cmd)
     }
+    if let out = result.stdout {
+        FileHandle.standardOutput.write(Data(out.utf8))
+    }
+case "run":
+    guard let opts = Runner.parseArgs(Array(args.dropFirst())) else {
+        FileHandle.standardError.write(Data("usage: lidawake run [--agent <name>] [--session <id>] [--grace] [--] <command> [args...]\n".utf8))
+        exit(2)
+    }
+    exit(Runner.execute(opts, engine: Engine.live()))
 case "acquire", "renew", "release":
     let verb = args[0]
     if verb == "release", args.contains("--all") {
@@ -95,7 +105,7 @@ case "pause": Engine.live().run(.pause)
 case "resume": Engine.live().run(.resume)
 case "enforce": Engine.live().run(.enforce)
 default:
-    FileHandle.standardError.write(Data("usage: lidawake hook|acquire|renew|release|pause|resume|enforce|status [--json]|install|uninstall\n".utf8))
+    FileHandle.standardError.write(Data("usage: lidawake hook|run|acquire|renew|release|pause|resume|enforce|status [--json]|install|uninstall\n".utf8))
     exit(2)
 }
 exit(0)

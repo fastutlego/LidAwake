@@ -265,4 +265,62 @@ import Foundation
         let e = Environment(batteryPercent: 80, onAC: false, thermal: .nominal, bootTime: env.bootTime + 0.6)
         #expect(run(s, .enforce, at: 10, env: e).leases["a"] != nil)
     }
+
+    @Test func localAINewJobAcquiresAndClearsForcedRelease() {
+        var s = run(acq(start), .releaseAll, at: 1)
+        #expect(s.forcedRelease)
+        s = Policy.reduce(s, .enforce, env: env, activeLocalAI: ["local-ai:comfyui"], config: cfg, now: t0 + 10)
+        #expect(!s.forcedRelease)
+        #expect(s.leases["local-ai:comfyui"]?.agent == "local-ai")
+        #expect(s.leases["local-ai:comfyui"]?.runningTools["job"] == t0 + 10)
+        #expect(s.seenLocalAI == ["local-ai:comfyui"])
+    }
+
+    @Test func localAIContinuingJobRespectsForcedReleaseAndPause() {
+        var s = Policy.reduce(start, .enforce, env: env, activeLocalAI: ["local-ai:ollama"], config: cfg, now: t0)
+        #expect(s.leases["local-ai:ollama"] != nil)
+
+        var t: TimeInterval = 600
+        while t <= 6600 {
+            s = Policy.reduce(s, .enforce, env: env, activeLocalAI: ["local-ai:ollama"], config: cfg, now: t0 + t)
+            t += 600
+        }
+        s = Policy.reduce(s, .enforce, env: env, activeLocalAI: ["local-ai:ollama"], config: cfg, now: t0 + 7200)
+        #expect(s.leases.isEmpty)
+        #expect(s.forcedRelease)
+        #expect(s.lastRelease?.reason == .maxDuration)
+
+        // Still running at 7220s: must NOT re-acquire.
+        s = Policy.reduce(s, .enforce, env: env, activeLocalAI: ["local-ai:ollama"], config: cfg, now: t0 + 7220)
+        #expect(s.leases.isEmpty)
+
+        // Manual release while running also stays released.
+        var s2 = Policy.reduce(start, .enforce, env: env, activeLocalAI: ["local-ai:ollama"], config: cfg, now: t0)
+        s2 = Policy.reduce(s2, .releaseAll, env: env, activeLocalAI: [], config: cfg, now: t0 + 5)
+        s2 = Policy.reduce(s2, .enforce, env: env, activeLocalAI: ["local-ai:ollama"], config: cfg, now: t0 + 20)
+        #expect(s2.leases.isEmpty)
+
+        // Paused rejects even new local AI jobs.
+        let paused = Policy.reduce(start, .pause, env: env, activeLocalAI: [], config: cfg, now: t0)
+        let after = Policy.reduce(paused, .enforce, env: env, activeLocalAI: ["local-ai:comfyui"], config: cfg, now: t0 + 20)
+        #expect(after.leases.isEmpty)
+    }
+
+    @Test func localAIFinishEntersGraceAndReleases() {
+        var s = Policy.reduce(start, .enforce, env: env, activeLocalAI: ["local-ai:llama-server"], config: cfg, now: t0)
+        s = Policy.reduce(s, .enforce, env: env, activeLocalAI: [], config: cfg, now: t0 + 20)
+        #expect(s.leases["local-ai:llama-server"]?.graceSince == t0 + 20)
+        #expect(s.leases["local-ai:llama-server"]?.runningTools.isEmpty == true)
+        #expect(s.seenLocalAI == nil)
+
+        // Restarting before 300s cancels grace.
+        let resumed = Policy.reduce(s, .enforce, env: env, activeLocalAI: ["local-ai:llama-server"], config: cfg, now: t0 + 100)
+        #expect(resumed.leases["local-ai:llama-server"]?.graceSince == nil)
+
+        // Letting grace expire releases with sessionsEnded.
+        #expect(Policy.reduce(s, .enforce, env: env, activeLocalAI: [], config: cfg, now: t0 + 319).leases["local-ai:llama-server"] != nil)
+        let ended = Policy.reduce(s, .enforce, env: env, activeLocalAI: [], config: cfg, now: t0 + 320)
+        #expect(ended.leases.isEmpty)
+        #expect(ended.lastRelease?.reason == .sessionsEnded)
+    }
 }
